@@ -216,6 +216,10 @@ static void vgic_route(struct vcpu* vcpu, struct vgic_int* interrupt)
     }
 }
 
+/*
+ * ICH_LRn_EL2에 가상 IRQ 슬롯 기록 (GICv3: gich_write_lr → sysreg).
+ * hw면 HW+PID로 물리 IRQ와 링크 → 게스트 EOI가 물리 deactivate와 연동.
+ */
 static inline void vgic_write_lr(struct vcpu* vcpu, struct vgic_int* interrupt, size_t lr_ind)
 {
     irqid_t prev_int_id = vcpu->arch.vgic_priv.curr_lrs[lr_ind];
@@ -235,6 +239,7 @@ static inline void vgic_write_lr(struct vcpu* vcpu, struct vgic_int* interrupt, 
 
     unsigned state = vgic_get_state(interrupt);
 
+    /* VID: 게스트가 ICC_IAR에서 볼 번호 (Bao는 물리 id와 동일 매핑) */
     gic_lr_t lr = ((interrupt->id << GICH_LR_VID_OFF) & GICH_LR_VID_MSK);
 
 #if (GIC_VERSION == GICV2)
@@ -244,6 +249,7 @@ static inline void vgic_write_lr(struct vcpu* vcpu, struct vgic_int* interrupt, 
 #endif
 
     if (vgic_int_is_hw(interrupt)) {
+        /* HW-linked: 게스트 EOI 시 물리 쪽도 정리되도록 PID=물리 id */
         lr |= GICH_LR_HW_BIT;
         lr |= ((gic_lr_t)interrupt->id << GICH_LR_PID_OFF) & GICH_LR_PID_MSK;
         if (state == PENDACT) {
@@ -359,6 +365,11 @@ static void vgic_spill_lr(struct vcpu* vcpu, size_t lr_ind)
     }
 }
 
+/*
+ * 빈 List Register 슬롯을 찾아 vgic_write_lr.
+ * 슬롯 없으면 낮은 우선순위를 spill하고 maintenance(NPIE 등)로 나중에 refill.
+ * 이전: vgic_inject_hw / 다음: gich_write_lr 후 eret하면 게스트가 가상 IRQ 수신.
+ */
 bool vgic_add_lr(struct vcpu* vcpu, struct vgic_int* interrupt)
 {
     bool ret = false;
@@ -517,6 +528,7 @@ static bool vgic_int_update_enable(struct vcpu* vcpu, struct vgic_int* interrupt
     }
 }
 
+/* 게스트 enable 에뮬의 물리 반영. SPI→GICD, PPI→GICR */
 static void vgic_int_enable_hw(struct vcpu* vcpu, struct vgic_int* interrupt)
 {
     UNUSED_ARG(vcpu);
@@ -813,6 +825,7 @@ void vgic_emul_generic_access(struct emul_access* acc, struct vgic_reg_handler_i
     }
 }
 
+/* GICD_ISENABLER: get/set 가상 enabled + hw면 물리 gicd/gicr enable도 갱신 */
 struct vgic_reg_handler_info isenabler_info = {
     vgic_emul_generic_access,
     0x4,
@@ -998,6 +1011,11 @@ bool vgic_check_reg_alignment(struct emul_access* acc, struct vgic_reg_handler_i
     }
 }
 
+/*
+ * 게스트 GICD MMIO 에뮬 진입점.
+ * 이전: aborts_data_lower → vm_emul_get_mem (vgic_init에서 등록)
+ * ISENABLER → isenabler_info → vgic_int_enable_hw(물리 gicd_set_enable)
+ */
 bool vgicd_emul_handler(struct emul_access* acc)
 {
     struct vgic_reg_handler_info* handler_info = NULL;
@@ -1006,6 +1024,7 @@ bool vgicd_emul_handler(struct emul_access* acc)
             handler_info = &vgicd_misc_info;
             break;
         case GICD_REG_GROUP(ISENABLER):
+            /* 게스트 enable write — IRQ 발생 경로가 아니라 설정(MMIO abort) 경로 */
             handler_info = &isenabler_info;
             break;
         case GICD_REG_GROUP(ISPENDR):
@@ -1055,6 +1074,10 @@ bool vgicd_emul_handler(struct emul_access* acc)
     }
 }
 
+/*
+ * 물리 IRQ를 게스트 가상 pending으로. 이전: interrupts_handle → vcpu_inject_hw_irq
+ * state=PEND 후 LR에 넣으면 eret 뒤 게스트 ICC_IAR로 보인다.
+ */
 void vgic_inject_hw(struct vcpu* vcpu, irqid_t id)
 {
     struct vgic_int* interrupt = vgic_get_int(vcpu, id, vcpu->id);
@@ -1080,6 +1103,10 @@ void vgic_inject(struct vcpu* vcpu, irqid_t id, vcpuid_t source)
     }
 }
 
+/*
+ * 다른 pCPU에서 온 VGIC IPI (route/inject/set_reg).
+ * 물리 IRQ 경로와 별개 — cpu_msg_handler → 여기.
+ */
 void vgic_ipi_handler(uint32_t event, uint64_t data)
 {
     union vgic_msg_data msg = { .raw = data };
@@ -1099,6 +1126,7 @@ void vgic_ipi_handler(uint32_t event, uint64_t data)
         } break;
 
         case VGIC_ROUTE: {
+            /* IROUTER/타겟 변경 후 이 코어 LR에 넣을지 결정 */
             struct vgic_int* interrupt = vgic_get_int(cpu()->vcpu, int_id, cpu()->vcpu->id);
             if (interrupt != NULL) {
                 spin_lock(&interrupt->lock);
@@ -1277,6 +1305,11 @@ static void vgic_handle_trapped_eoir(struct vcpu* vcpu)
     }
 }
 
+/*
+ * GIC maintenance IRQ (gic_init에서 reserve).
+ * 경로: 물리 IRQ → gic_handle → HANDLED_BY_HYP → 여기.
+ * LR 부족·EOI trap·spill refill 등 ICH가 hyp에 알릴 때. 정상 hw-linked EOI만으로는 잘 안 옴.
+ */
 void gic_maintenance_handler(irqid_t irq_id)
 {
     UNUSED_ARG(irq_id);
@@ -1284,10 +1317,12 @@ void gic_maintenance_handler(irqid_t irq_id)
     uint32_t misr = gich_get_misr();
 
     if (misr & GICH_MISR_EOI) {
+        /* EOI 트랩된 soft/LR — ownership yield */
         vgic_handle_trapped_eoir(cpu()->vcpu);
     }
 
     if (misr & (GICH_MISR_NP | GICH_MISR_U)) {
+        /* No Pending / Underflow → spilled에서 LR 재충전 */
         vgic_refill_lrs(cpu()->vcpu, !!(misr & GICH_MISR_NP));
     }
 
@@ -1320,6 +1355,10 @@ size_t vgic_get_itln(const struct vgic_dscrp* vgic_dscrp)
     return vtyper_itln;
 }
 
+/*
+ * interrupts_vm_assign → interrupts_arch_vm_assign 에서 호출.
+ * interrupt->hw=true → vgic_write_lr 때 HW+PID 링크 (게스트 EOI↔물리 deactivate).
+ */
 void vgic_set_hw(struct vm* vm, irqid_t id)
 {
     if (id < GIC_MAX_SGIS) {

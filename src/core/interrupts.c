@@ -91,14 +91,21 @@ static inline bool interrupt_assigned(irqid_t int_id)
     return bitmap_get(global_interrupt_bitmap, int_id);
 }
 
+/*
+ * 물리 IRQ 소유권 분기. 이전: gic_handle (IAR로 id 확보)
+ * 다음: FORWARD면 vgic_inject_hw / HYP면 interrupt_handlers[id]
+ * gic_handle은 FORWARD면 EOI만, HYP면 EOI+DIR.
+ */
 enum irq_res interrupts_handle(irqid_t int_id)
 {
+    /* config로 VM에 할당된 id → 게스트에 가상 IRQ로 재전달 */
     if (interrupts_arch_irq_is_forwardable(int_id) && vm_has_interrupt(cpu()->vcpu->vm, int_id)) {
         vcpu_inject_hw_irq(cpu()->vcpu, int_id);
 
         return FORWARD_TO_VM;
 
     } else if (interrupt_assigned_to_hyp(int_id)) {
+        /* maintenance / IPI 등 hyp 전용 */
         interrupt_handlers[int_id](int_id);
 
         return HANDLED_BY_HYP;
@@ -108,6 +115,10 @@ enum irq_res interrupts_handle(irqid_t int_id)
     }
 }
 
+/*
+ * VM 기동 시 장치 IRQ 할당. Arm에서는 interrupts_arch_vm_assign → vgic_set_hw(hw=true).
+ * vm->interrupt_bitmap 이 나중에 interrupts_handle의 forward 조건이 된다.
+ */
 bool interrupts_vm_assign(struct vm* vm, irqid_t id)
 {
     bool ret = false;

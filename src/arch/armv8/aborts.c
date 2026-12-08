@@ -14,6 +14,10 @@
 
 typedef void (*abort_handler_t)(unsigned long, unsigned long, unsigned long, unsigned long);
 
+/*
+ * 게스트 Data Abort (하위 EL). GICD/GICR처럼 stage-2에 안 맵핑된 MMIO가 여기로 온다.
+ * 이전: aborts_sync_handler (EC=DALEL) / 다음: vgicd_emul_handler 등 emul handler
+ */
 static void aborts_data_lower(unsigned long iss, unsigned long far, unsigned long il,
     unsigned long ec)
 {
@@ -30,6 +34,7 @@ static void aborts_data_lower(unsigned long iss, unsigned long far, unsigned lon
     }
 
     vaddr_t addr = far;
+    /* vgic_init의 vm_emul_add_mem으로 등록된 핸들러 검색 */
     emul_handler_t handler = vm_emul_get_mem(cpu()->vcpu->vm, addr);
     if (handler != NULL) {
         struct emul_access emul;
@@ -43,6 +48,7 @@ static void aborts_data_lower(unsigned long iss, unsigned long far, unsigned lon
         // TODO: check if the access is aligned. If not, inject an exception in the vm
 
         if (handler(&emul)) {
+            /* 에뮬 성공 → 게스트가 같은 명령을 재실행하지 않도록 PC 전진 */
             unsigned long pc_step = 2 + (2 * il);
             vcpu_writepc(cpu()->vcpu, vcpu_readpc(cpu()->vcpu) + pc_step);
         } else {
@@ -129,6 +135,9 @@ static regaddr_t reg_addr_translate(unsigned long iss)
     }
 }
 
+/*
+ * 게스트 시스템 레지스터 trap. GICv3 ICC_SGI1R 등은 vgic_init의 vm_emul_add_reg로 연결.
+ */
 static void sysreg_handler(unsigned long iss, unsigned long far, unsigned long il, unsigned long ec)
 {
     UNUSED_ARG(far);
@@ -164,6 +173,7 @@ static void sysreg_handler(unsigned long iss, unsigned long far, unsigned long i
     }
 }
 
+/* ESR.EC → 핸들러. GICD MMIO는 DALEL, ICC_SGI1R 등은 SYSRG/RG_64 */
 abort_handler_t abort_handlers[64] = {
     [ESR_EC_DALEL] = aborts_data_lower,
     [ESR_EC_SMC32] = smc_handler,
@@ -175,6 +185,10 @@ abort_handler_t abort_handlers[64] = {
     [ESR_EC_HVC64] = hvc_handler,
 };
 
+/*
+ * 게스트 sync trap 디스패치. 이전: lower_el_aarch64_sync / 다음: abort_handlers[ec]
+ * IRQ 경로(gic_handle)와 별개 — 설정·SMC·sysreg용.
+ */
 void aborts_sync_handler(void)
 {
     unsigned long esr = sysreg_esr_el2_read();
@@ -183,6 +197,7 @@ void aborts_sync_handler(void)
     unsigned long ipa_fault_addr = 0;
 
     if (DEFINED(MEM_PROT_MMU) || cpu()->vcpu->vm->config->platform.mmu) {
+        /* IPA = FAR 하위 12bit + HPFAR<<8 (stage-2 fault 주소) */
         ipa_fault_addr = (far & 0xFFF) | (hpfar << 8);
     } else {
         ipa_fault_addr = far;

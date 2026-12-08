@@ -36,6 +36,11 @@
 
 .endm
 
+/*
+ * 게스트(EL1) → EL2 trap 진입 프롤로그.
+ * vcpu->regs에 GPR + ELR_EL2/SPSR_EL2를 저장하고 hyp 스택으로 전환한다.
+ * 이후 C 핸들러(aborts_sync_handler / gic_handle)가 호출된다.
+ */
 .macro VM_EXIT
 
     stp x0, x1,   [sp, #(8*0)]
@@ -55,10 +60,12 @@
     stp x28, x29, [sp, #(8*28)]
     str x30,      [sp, #(8*30)]
 
+    /* 게스트 재개 주소/모드 — eret 때 다시 복원 */
     mrs x0, ELR_EL2
     mrs x1, SPSR_EL2
     stp x0, x1,   [sp, #(8*31)]
 
+    /* tpidr_el2 = struct cpu* → hyp 전용 스택으로 SP 교체 */
     mrs x0, tpidr_el2
     ldr x1, =(CPU_STACK_OFF + CPU_STACK_SIZE)
     add x0, x0, x1
@@ -72,6 +79,11 @@
 
 .endm
 
+/*
+ * EL2 → 게스트 복귀 에필로그. IRQ/sync 처리 후 항상 여기로 온다.
+ * 이전: gic_handle 또는 aborts_sync_handler 반환
+ * 다음: eret → EL1 게스트 재개
+ */
 .global vcpu_arch_entry
 vcpu_arch_entry:
     mrs x0, tpidr_el2
@@ -89,6 +101,7 @@ vcpu_arch_entry:
     msr prenr_el2, x1
     #endif /* MEM_PROT_MPU */
 
+    /* SP를 vcpu->regs로 두고 저장해 둔 게스트 컨텍스트 복원 */
     ldr x0, [x0, #CPU_VCPU_OFF]
     add x0, x0, #VCPU_REGS_OFF
     mov sp, x0
@@ -117,6 +130,10 @@ vcpu_arch_entry:
     eret
     b   .
 
+/*
+ * VBAR_EL2가 가리키는 hyp 벡터 테이블.
+ * IRQ 학습 경로: lower_el_aarch64_irq / lower_el_aarch64_sync
+ */
 .balign 0x800
 .global _hyp_vector_table	
 _hyp_vector_table:
@@ -162,13 +179,22 @@ curr_el_spx_serror:
 
 /* 
  * Lower EL using AArch64
+ * HCR.IMO 등으로 게스트 IRQ/abort가 여기로 온다.
  */  
 
+/*
+ * 게스트 sync trap (GICD MMIO data abort, SMC, sysreg 등).
+ * 다음 읽을 심볼: aborts_sync_handler (aborts.c)
+ */
 .balign ENTRY_SIZE
 lower_el_aarch64_sync:
     VM_EXIT
     bl	aborts_sync_handler
     b   vcpu_arch_entry
+/*
+ * 게스트 IRQ trap (물리 GIC → EL2).
+ * 다음 읽을 심볼: gic_handle (gic.c)
+ */
 .balign ENTRY_SIZE
 lower_el_aarch64_irq:    
     VM_EXIT
@@ -180,6 +206,7 @@ lower_el_aarch64_fiq:
 .balign ENTRY_SIZE
 lower_el_aarch64_serror: 
     b	.          
+
 
 /* 
  * Lower EL using AArch32

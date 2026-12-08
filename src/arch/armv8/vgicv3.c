@@ -143,6 +143,10 @@ static void vgicr_emul_pidr_access(struct emul_access* acc, struct vgic_reg_hand
     }
 }
 
+/*
+ * GICD_IROUTER 에뮬 (GICv3). 게스트 가상 MPIDR → 대상 vCPU → 물리 MPIDR로 gicd_set_route.
+ * 다른 코어면 vgic_int_reroute / IPI(VGIC_ROUTE)로 LR 채움.
+ */
 static void vgicd_emul_router_access(struct emul_access* acc,
     struct vgic_reg_handler_info* handlers, bool gicr_access, vcpuid_t vgicr_id)
 {
@@ -308,6 +312,7 @@ static bool vgicr_emul_handler(struct emul_access* acc)
     }
 }
 
+/* ICC_SGI1R_EL1 trap → 대상 pCPU 마스크로 SGI IPI (vgic_send_sgi_msg) */
 static bool vgic_icc_sgir_handler(struct emul_access* acc)
 {
     if (acc->write) {
@@ -334,6 +339,7 @@ static bool vgic_icc_sgir_handler(struct emul_access* acc)
     return true;
 }
 
+/* ICC_SRE: 읽으면 SRE=1 (시스템 레지스터 CPU iface 사용 중으로 보이게) */
 static bool vgic_icc_sre_handler(struct emul_access* acc)
 {
     if (!acc->write) {
@@ -342,6 +348,10 @@ static bool vgic_icc_sre_handler(struct emul_access* acc)
     return true;
 }
 
+/*
+ * GICv3 VGIC 초기화. GICD/GICR는 stage-2 미맵 + emul 등록 → 접근 시 data abort.
+ * ICC_SGI1R/SRE는 sysreg 에뮬 등록. 이후 interrupts_vm_assign이 hw=true를 붙인다.
+ */
 void vgic_init(struct vm* vm, const struct vgic_dscrp* vgic_dscrp)
 {
     vm->arch.vgicr_addr = vgic_dscrp->gicr_addr;
@@ -376,6 +386,7 @@ void vgic_init(struct vm* vm, const struct vgic_dscrp* vgic_dscrp)
         vm->arch.vgicd.interrupts[i].enabled = false;
     }
 
+    /* 게스트 GICD 주소 → vgicd_emul_handler (ISENABLER/IROUTER 등) */
     vm->arch.vgicd_emul = (struct emul_mem){ .va_base = vgic_dscrp->gicd_addr,
         .size = ALIGN(sizeof(struct gicd_hw), PAGE_SIZE),
         .handler = vgicd_emul_handler };
@@ -392,11 +403,13 @@ void vgic_init(struct vm* vm, const struct vgic_dscrp* vgic_dscrp)
         vcpu->arch.vgic_priv.vgicr.lock = SPINLOCK_INITVAL;
     }
 
+    /* per-vCPU GICR 창 (크기 = sizeof(gicr_hw) * cpu_num) */
     vm->arch.vgicr_emul = (struct emul_mem){ .va_base = vgic_dscrp->gicr_addr,
         .size = ALIGN(sizeof(struct gicr_hw), PAGE_SIZE) * vm->cpu_num,
         .handler = vgicr_emul_handler };
     vm_emul_add_mem(vm, &vm->arch.vgicr_emul);
 
+    /* SGI는 MMIO가 아니라 ICC_SGI1R 시스템 레지스터 trap */
     vm->arch.icc_sgir_emul = (struct emul_reg){ .addr = SYSREG_ENC_ADDR(3, 0, 12, 11, 5),
         .handler = vgic_icc_sgir_handler };
     vm_emul_add_reg(vm, &vm->arch.icc_sgir_emul);

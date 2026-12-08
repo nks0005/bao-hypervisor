@@ -66,6 +66,7 @@ static void gicd_init(void)
 
     /* No need to setup gicd->NSACR as all interrupts are  setup to group 1 */
 
+    /* LR spill/EOI 등 → maintenance IRQ. 핸들러: gic_maintenance_handler (vgic.c) */
     gic_maintenance_id =
         interrupts_reserve(platform.arch.gic.maintenance_id, gic_maintenance_handler);
     if (gic_maintenance_id == INVALID_IRQID) {
@@ -78,6 +79,7 @@ void gic_map_mmio(void);
 void gic_init(void)
 {
     if (GIC_VERSION == GICV3) {
+        /* GICv3 CPU interface를 시스템 레지스터(ICC_*)로 사용 */
         sysreg_icc_sre_el2_write(ICC_SRE_SRE_BIT | ICC_SRE_ENB_BIT);
         ISB();
     }
@@ -95,15 +97,26 @@ void gic_init(void)
     interrupts_cpu_enable(gic_maintenance_id, true);
 }
 
+/*
+ * 물리 IRQ 허브. 이전: exceptions.S lower_el_aarch64_irq (VM_EXIT 후)
+ * 다음: interrupts_handle → (게스트면) vgic_inject_hw / 끝나면 vcpu_arch_entry
+ *
+ * GICv3에서 gicc_* 는 ICC_IAR1 / EOIR1 / DIR 래퍼 (gicv3.h).
+ */
 void gic_handle()
 {
+    /* 물리 ACK. 여기서 읽힌 id로 게스트/hyp 소유를 가른다. */
     uint32_t ack = gicc_iar();
     irqid_t id = bit32_extract(ack, GICC_IAR_ID_OFF, GICC_IAR_ID_LEN);
 
     if (id < GIC_FIRST_SPECIAL_INTID) {
+        /* VM bitmap이면 FORWARD_TO_VM, hyp reserve면 HANDLED_BY_HYP */
         enum irq_res res = interrupts_handle(id);
+        /* 물리 priority drop. 게스트 forward여도 EOI는 한다. */
         gicc_eoir(ack);
         if (res == HANDLED_BY_HYP) {
+            /* hyp가 직접 처리한 경우만 물리 deactivate.
+             * 게스트로 넘긴 IRQ는 HW-linked LR + 게스트 EOI가 마무리. */
             gicc_dir(ack);
         }
     }
