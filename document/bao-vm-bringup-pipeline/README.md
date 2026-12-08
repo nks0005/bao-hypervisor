@@ -51,6 +51,8 @@
 
 같은 코어일 수도, 아닐 수도 있음. affinity에 따라 VM master가 CPU0이 아닐 수 있고, `cpu_is_master()`가 아닌 코어도 어떤 VM의 master는 될 수 있음.
 
+> hyp master의 작업 전체를 코드와 함께 세분화한 심화 문서 → [부록. hyp master (CPU_MASTER) 전체 작업 상세](appendix-hyp-master.md)
+
 ## 부록 A. vm_init 전체 골격 (한눈에 보기)
 
 `src/core/vm.c` L305–358 — 0~F 단계가 이 함수 하나의 if/배리어 흐름으로 짜여 있음.
