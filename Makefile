@@ -250,6 +250,11 @@ else ifeq ($(CC_IS_CLANG),y)
 	build_macros+=-DCC_IS_CLANG
 endif
 
+# Early boot.S stage markers on UART (qemu-aarch64-virt). Usage: BOOT_TRACE=y
+ifeq ($(BOOT_TRACE),y)
+	build_macros+=-DBOOT_TRACE
+endif
+
 override CPPFLAGS+=$(addprefix -I, $(inc_dirs)) $(arch-cppflags) \
 	$(platform-cppflags) $(build_macros) -DBAO_VERSION=\"$(version_str)\"
 vpath:.=CPPFLAGS

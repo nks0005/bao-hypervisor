@@ -9,6 +9,31 @@
 #include <config_defs.h>
 #include <platform_defs.h>
 
+/**
+ * BOOT_TRACE=y: print stage markers to PL011 (qemu virt UART0).
+ * Strings live in .boot so PC-relative `adr` works both before and after MMU.
+ * Clobbers x10-x15 only; SP is not used (early boot has no stack).
+ */
+#if defined(BOOT_TRACE)
+#if !defined(BOOT_TRACE_UART)
+#error "BOOT_TRACE requires BOOT_TRACE_UART (qemu-aarch64-virt sets it)"
+#endif
+/* Only the primary core (MPIDR Aff* == 0) prints — avoids UART races from secondaries. */
+.macro BOOT_TRACE_STEP msg
+	mrs x14, MPIDR_EL1
+	and x14, x14, #0x00ffffff
+	cbnz x14, 999f
+	mov x15, x30
+	adr x10, \msg
+	bl boot_trace_puts
+	mov x30, x15
+999:
+.endm
+#else
+.macro BOOT_TRACE_STEP msg
+.endm
+#endif
+
 .data
 .align 3
 /**
@@ -48,9 +73,11 @@ _reset_handler:
 	mrs  x0, MPIDR_EL1
 	adrp x1, _image_start
     bl mpidr_to_cpu_id
+	BOOT_TRACE_STEP boot_trace_s1
 
 	adr x2, img_addr
     str x1, [x2] // store image load address in img_addr
+	BOOT_TRACE_STEP boot_trace_s2
 
 	/*
 	 * Install vector table physical address early, in case exception occurs during this
@@ -58,6 +85,7 @@ _reset_handler:
 	 */
 	adr	x3, _hyp_vector_table
 	msr	VBAR_EL2, x3
+	BOOT_TRACE_STEP boot_trace_s3
 
 	/**
 	 * Linearize cpu id according to the number of clusters and processors per cluster. We are
@@ -91,6 +119,7 @@ _reset_handler:
 2:
 	and x0, x0, #0xff
 	add x0, x0, x7
+	BOOT_TRACE_STEP boot_trace_s4
 
 /* Setting x9 should if set !is_cpu_master */
 #if defined(CPU_MASTER_FIXED)
@@ -118,6 +147,7 @@ _set_master_cpu:
 	adr x3, CPU_MASTER
 	str x0, [x3]
 1:
+	BOOT_TRACE_STEP boot_trace_s5
 
 	/**
 	 * TODO: bring the system to a well known state. This includes disabling the MMU (done),
@@ -143,8 +173,10 @@ _set_master_cpu:
 	mov x1,	x20
 
 	ic iallu
+	BOOT_TRACE_STEP boot_trace_s6
 
 	bl boot_arch_profile_init
+	BOOT_TRACE_STEP boot_trace_s7
 
 	mov x3, xzr
 	msr CPTR_EL2, x3
@@ -156,6 +188,7 @@ _set_master_cpu:
 	ldr x4, =(CPU_STACK_OFF + CPU_STACK_SIZE)
 	add x3, x3, x4
 	mov SP, x3
+	BOOT_TRACE_STEP boot_trace_s8
 
 
 	/* If this is bsp (cpu 0) boot_clear bss */
@@ -167,6 +200,7 @@ _set_master_cpu:
 	adr x5, _boot_barrier
 	mov x4, #2
 	stlr x4, [x5]
+	BOOT_TRACE_STEP boot_trace_s9
 
 1:
 	/* wait for bsp to finish boot_clearing bss */
@@ -177,6 +211,7 @@ _set_master_cpu:
 	b.lt 2b
 
 	isb
+	BOOT_TRACE_STEP boot_trace_s10
 
 	b init
 
@@ -194,6 +229,26 @@ boot_clear:
 	b	2b
 1:
 	ret
+
+#if defined(BOOT_TRACE)
+/*
+ * boot_trace_puts — write NUL-terminated string at x10 to PL011 UARTDR.
+ * Polls UARTFR.TXFF (bit 5). Clobbers x10-x14. No stack.
+ */
+.align 2
+boot_trace_puts:
+	ldr x12, =BOOT_TRACE_UART
+1:
+	ldrb w11, [x10], #1
+	cbz w11, 3f
+2:
+	ldr w13, [x12, #0x18]
+	tbnz w13, #5, 2b
+	strb w11, [x12]
+	b 1b
+3:
+	ret
+#endif
 
 /*
  * Code taken from "Application Note Bare-metal Boot Code for ARMv8-A Processors - Version 1.0"
@@ -296,3 +351,16 @@ no_mt:
     ubfx x0, x7, #0, #8
     orr  x0, x0, x8, lsl #8
     ret
+
+#if defined(BOOT_TRACE)
+boot_trace_s1: .asciz "[boot] 1 mpidr_to_cpu_id\r\n"
+boot_trace_s2: .asciz "[boot] 2 img_addr\r\n"
+boot_trace_s3: .asciz "[boot] 3 VBAR_EL2\r\n"
+boot_trace_s4: .asciz "[boot] 4 cpu_id linearize\r\n"
+boot_trace_s5: .asciz "[boot] 5 CPU_MASTER\r\n"
+boot_trace_s6: .asciz "[boot] 6 cache invalidate\r\n"
+boot_trace_s7: .asciz "[boot] 7 boot_arch_profile_init (MMU ON)\r\n"
+boot_trace_s8: .asciz "[boot] 8 stack\r\n"
+boot_trace_s9: .asciz "[boot] 9 BSS + barrier\r\n"
+boot_trace_s10: .asciz "[boot] 10 -> init\r\n"
+#endif

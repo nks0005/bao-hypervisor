@@ -44,6 +44,15 @@ boot_arch_profile_init:
 	PTE_INDEX_ASM x5, x1, 1
 	add x6, x1, #(PTE_HYP_FLAGS | PTE_SUPERPAGE)
 	str x6, [x4, x5]
+#if defined(BOOT_TRACE)
+	/*
+	 * Identity-map PA 0..1GiB as device so PL011 @ BOOT_TRACE_UART stays
+	 * reachable after SCTLR.M=1 (flat L0 entry is kept below when BOOT_TRACE).
+	 */
+	mov x5, xzr
+	ldr x6, =(PTE_HYP_DEV_FLAGS | PTE_SUPERPAGE)
+	str x6, [x4, x5]
+#endif
 
 	/* Set global root mappings for hypervisor image */
 
@@ -222,6 +231,7 @@ _enter_vas:
 	ldr	x3, =_hyp_vector_table
 	msr	VBAR_EL2, x3
 
+#if !defined(BOOT_TRACE)
 	/* Remove temporary mapping - the L1 page holding it leaks */
 	ldr x4, =BAO_CPU_BASE
 	add x4, x4, #CPU_SIZE
@@ -231,6 +241,7 @@ _enter_vas:
     tlbi	alle2
 	dsb	nsh
 	isb
+#endif
 
     sub x20, x20, x1
     ldr x3, =_image_start

@@ -5,11 +5,4 @@ build/*
 *.bin
 *.d
 
-configs/*
-!configs/configs.mk
-!configs/linker.ld 
-!configs/example/
-!configs/null/
-!configs/qemu-test/
-
 compile_commands.json

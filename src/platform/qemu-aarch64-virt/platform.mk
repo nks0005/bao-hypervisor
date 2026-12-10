@@ -16,3 +16,8 @@ platform-cppflags =
 platform-cflags = -mtune=$(CPU)
 platform-asflags =
 platform-ldflags =
+
+# PL011 UART0 base on qemu virt — used by boot.S BOOT_TRACE markers
+ifeq ($(BOOT_TRACE),y)
+platform-cppflags += -DBOOT_TRACE_UART=0x09000000
+endif
