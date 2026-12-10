@@ -10,3 +10,6 @@ configs/*
 !configs/linker.ld 
 !configs/example/
 !configs/null/
+!configs/qemu-test/
+
+compile_commands.json
