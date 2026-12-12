@@ -1,7 +1,11 @@
 /**
- * Minimal guest for bao on qemu-aarch64-virt.
- * Prints one line to PL011 (UART0 @ 0x9000000) then parks in wfe.
- * Linked at its bao VM base address (see Makefile BASE).
+ * Guest for bao qemu-test (1 VM, 4 vCPUs in config).
+ *
+ * Only vCPU0 starts PSCI ON and reaches this image immediately.
+ * Secondary vCPUs stay in hyp cpu_powerdown until the guest issues PSCI CPU_ON
+ * (not implemented here — hyp [sync]/[vmm] logs already show 4-core barriers).
+ *
+ * Prints one line to PL011 @ 0x9000000 then parks in wfe.
  */
 
     .section .text
@@ -18,4 +22,4 @@ _start:
     wfe
     b    2b
 
-msg: .asciz "guest: hello from bao vm\n"
+msg: .asciz "guest: hello from bao vm (vCPU0 only; others PSCI OFF)\n"

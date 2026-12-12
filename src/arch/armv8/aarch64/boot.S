@@ -11,6 +11,7 @@
 
 /**
  * BOOT_TRACE=y: print stage markers to PL011 (qemu virt UART0).
+ * Primary core only (MPIDR Aff* == 0) — avoids UART races from secondaries.
  * Strings live in .boot so PC-relative `adr` works both before and after MMU.
  * Clobbers x10-x15 only; SP is not used (early boot has no stack).
  */
@@ -18,7 +19,6 @@
 #if !defined(BOOT_TRACE_UART)
 #error "BOOT_TRACE requires BOOT_TRACE_UART (qemu-aarch64-virt sets it)"
 #endif
-/* Only the primary core (MPIDR Aff* == 0) prints — avoids UART races from secondaries. */
 .macro BOOT_TRACE_STEP msg
 	mrs x14, MPIDR_EL1
 	and x14, x14, #0x00ffffff

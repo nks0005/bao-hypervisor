@@ -6,6 +6,7 @@
 #include <bao.h>
 #include <mem.h>
 
+#include <boot_trace.h>
 #include <cpu.h>
 #include <platform.h>
 #include <cache.h>
@@ -563,6 +564,7 @@ struct ppages mem_alloc_ppages(colormap_t colors, size_t num_pages, bool aligned
 
 void mem_init(void)
 {
+    // boot이 이미 만든 per-CPU PT를 cpu()->as에 등록
     mem_prot_init();
 
     static struct mem_region* root_mem_region = NULL;
@@ -585,7 +587,9 @@ void mem_init(void)
         mem_reserve_physical_memory(&root_mem_region->page_pool);
     }
 
+    boot_trace_sync("cpu_glb@mem_init#1", "enter");
     cpu_sync_and_clear_msgs(&cpu_glb_sync);
+    boot_trace_sync("cpu_glb@mem_init#1", "leave");
 
     if (!all_clrs(config.hyp.colors)) {
         mem_color_hypervisor(img_addr, root_mem_region);
@@ -602,5 +606,7 @@ void mem_init(void)
     }
 
     /* Wait for master core to initialize memory management */
+    boot_trace_sync("cpu_glb@mem_init#2", "enter");
     cpu_sync_and_clear_msgs(&cpu_glb_sync);
+    boot_trace_sync("cpu_glb@mem_init#2", "leave");
 }

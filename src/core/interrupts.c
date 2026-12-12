@@ -5,6 +5,7 @@
 
 #include <interrupts.h>
 
+#include <boot_trace.h>
 #include <cpu.h>
 #include <vm.h>
 #include <bitmap.h>
@@ -68,7 +69,9 @@ void interrupts_init(void)
 
     interrupts_arch_ipi_init();
 
+    boot_trace_sync("cpu_glb@interrupts_init", "enter");
     cpu_sync_barrier(&cpu_glb_sync);
+    boot_trace_sync("cpu_glb@interrupts_init", "leave");
 
     interrupts_cpu_enable(interrupts_ipi_id, true);
 }

@@ -4,6 +4,7 @@
  */
 
 #include <cpu.h>
+#include <boot_trace.h>
 #include <platform.h>
 #include <arch/psci.h>
 #include <arch/sysregs.h>
@@ -13,6 +14,7 @@ void cpu_arch_profile_init(cpuid_t cpuid, paddr_t load_addr)
     if (cpuid == CPU_MASTER) {
         /* power on necessary, but still sleeping, secondary cpu cores Assumes CPU zero is doing
          * this */
+        boot_trace_puts("[psci] master waking secondaries (PSCI CPU_ON, PC=img_addr)\r\n");
         for (size_t cpu_core_id = 0; cpu_core_id < platform.cpu_num; cpu_core_id++) {
             if (cpu_core_id == cpuid) {
                 continue;
@@ -20,6 +22,7 @@ void cpu_arch_profile_init(cpuid_t cpuid, paddr_t load_addr)
             unsigned long mpidr = cpu_id_to_mpidr(cpu_core_id);
             // TODO: pass config addr in contextid (x0 register)
             int32_t result = psci_cpu_on(mpidr, load_addr, 0);
+            boot_trace_psci_on((cpuid_t)cpu_core_id, mpidr, (unsigned long)load_addr, result);
             if (!(result == PSCI_E_SUCCESS || result == PSCI_E_ALREADY_ON)) {
                 ERROR("cant wake up cpu %zu\n", cpu_core_id);
             }

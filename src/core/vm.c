@@ -4,6 +4,7 @@
  */
 
 #include <vm.h>
+#include <boot_trace.h>
 #include <string.h>
 #include <mem.h>
 #include <cache.h>
@@ -431,11 +432,15 @@ void vcpu_run(struct vcpu* vcpu)
 {
     if (vcpu_arch_is_on(vcpu)) {
         if (vcpu->active) {
+            boot_trace_cpu("ERET -> guest");
             vcpu_arch_entry();
         } else {
+            boot_trace_cpu("standby (vcpu inactive)");
             cpu_standby();
         }
     } else {
+        /* Secondary vCPUs start PSCI OFF (see vcpu_arch_init). */
+        boot_trace_cpu("powerdown (PSCI OFF, wait guest CPU_ON)");
         cpu_powerdown();
     }
 }

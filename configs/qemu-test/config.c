@@ -4,10 +4,12 @@
  */
 
 /**
- * Minimal 1-VM config for qemu-aarch64-virt smoke testing.
- * The guest is a tiny baremetal binary that prints to PL011 UART0.
- * Addresses follow the qemu virt machine (see virt_desc.c):
- *   RAM 0x40000000+, UART0 0x9000000 (irq 33), GICv3 0x08000000/0x080A0000.
+ * 1-VM / 4-vCPU config for qemu-aarch64-virt (matches virt_desc cpu_num=4).
+ * All pCPUs join cpu_glb_sync barriers, then each runs the guest image.
+ * Guest: primary prints hello; secondaries print cpu id then wfe.
+ *
+ * Addresses: RAM 0x40000000+, UART0 0x9000000 (irq 33),
+ * GICv3 0x08000000 / 0x080A0000.
  */
 
 #include <config.h>
@@ -28,12 +30,13 @@ struct config config = {
             },
 
             .entry = 0x46000000,
-            .cpu_affinity = 0x1,
+            /* bit0..bit3 = pCPU 0..3  →  4 cores, no powerdown at vmm_init */
+            .cpu_affinity = 0xF,
             .colors = 0x0F0F0F0F,
 
             .platform = {
 
-                .cpu_num = 1,
+                .cpu_num = 4,
 
                 .region_num = 1,
                 .regions = (struct vm_mem_region[]) {

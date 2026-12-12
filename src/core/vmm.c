@@ -6,6 +6,7 @@
 #include <vmm.h>
 #include <vm.h>
 #include <config.h>
+#include <boot_trace.h>
 #include <cpu.h>
 #include <spinlock.h>
 #include <fences.h>
@@ -138,7 +139,9 @@ void vmm_init()
         }
     }
 
+    boot_trace_sync("cpu_glb@vmm_init", "enter");
     cpu_sync_barrier(&cpu_glb_sync);
+    boot_trace_sync("cpu_glb@vmm_init", "leave");
 
     bool master = false;
     vmid_t vm_id = INVALID_VMID;
@@ -146,9 +149,14 @@ void vmm_init()
         struct vm_allocation* vm_alloc = vmm_alloc_install_vm(vm_id, master);
         struct vm_config* vm_config = &config.vmlist[vm_id];
         struct vm* vm = vm_init(vm_alloc, &vm_assign[vm_id].root_sync, vm_config, master, vm_id);
+        boot_trace_sync("vm->sync@vmm_init", "enter");
         cpu_sync_barrier(&vm->sync);
+        boot_trace_sync("vm->sync@vmm_init", "leave");
+        /* vcpu_run: only vCPU0 is PSCI ON at reset; others powerdown until guest CPU_ON */
+        boot_trace_cpu(master ? "-> vcpu_run (vm master / vCPU0)" : "-> vcpu_run (likely PSCI OFF)");
         vcpu_run(cpu()->vcpu);
     } else {
+        boot_trace_cpu("cpu_powerdown (no vcpu assign)");
         cpu_powerdown();
     }
 }

@@ -6,6 +6,7 @@
 #include <bao.h>
 #include <console.h>
 
+#include <boot_trace.h>
 #include <platform.h>
 #include <cpu.h>
 #include <mem.h>
@@ -36,7 +37,9 @@ void console_init(void)
         console_ready = true;
     }
 
+    boot_trace_sync("cpu_glb@console_init", "enter");
     cpu_sync_and_clear_msgs(&cpu_glb_sync);
+    boot_trace_sync("cpu_glb@console_init", "leave");
 }
 
 void console_write(const char* buf, size_t n)

@@ -2,6 +2,7 @@
 ## Copyright (c) Bao Project and Contributors. All rights reserved.
 
 core-objs-y+=init.o
+core-objs-y+=boot_trace.o
 core-objs-y+=mem.o
 core-objs-y+=cache.o
 core-objs-y+=interrupts.o

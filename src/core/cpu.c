@@ -4,8 +4,10 @@
  */
 
 #include <cpu.h>
+#include <boot_trace.h>
 #include <interrupts.h>
 #include <platform.h>
+#include <mem.h>
 #include <vm.h>
 #include <fences.h>
 
@@ -26,6 +28,11 @@ void cpu_init(cpuid_t cpu_id)
     cpu()->handling_msgs = false;
     cpu()->interface = cpu_if(cpu()->id);
 
+    /* Secondary: reached C after PSCI CPU_ON set PC=img_addr (bao _el2_entry). */
+    if (cpu_id != CPU_MASTER) {
+        boot_trace_secondary_up(cpu_id, (unsigned long)img_addr);
+    }
+
     cpu_arch_init(cpu_id, img_addr);
 
     CQ_INIT(cpu()->interface, msgs);
@@ -40,7 +47,9 @@ void cpu_init(cpuid_t cpu_id)
         }
     }
 
+    boot_trace_sync("cpu_glb@cpu_init", "enter");
     cpu_sync_barrier(&cpu_glb_sync);
+    boot_trace_sync("cpu_glb@cpu_init", "leave");
 }
 
 void cpu_send_msg(cpuid_t trgtcpu, struct cpu_msg* msg)
